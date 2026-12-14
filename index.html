@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Clinical Pipeline Tracker</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0b0b0c; --panel:#131315; --line:#26262a; --text:#e8e8ea; --dim:#8a8a90; --green:#4ade80; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  header { display:flex; gap:16px; align-items:center; padding:14px 20px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:2; }
+  header h1 { font-size:15px; margin:0; }
+  .tabs button, .btn { background:none; border:1px solid var(--line); color:var(--dim); padding:5px 12px; border-radius:6px; cursor:pointer; font:inherit; }
+  .tabs button.on { color:var(--text); border-color:#555; }
+  .spacer { flex:1; }
+  select, input, textarea { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 8px; font:inherit; }
+  main { padding:16px 20px; max-width:1200px; }
+  .stats { color:var(--dim); margin-bottom:12px; } .stats b { color:var(--text); font-weight:600; }
+  .box { border:1px solid var(--line); border-radius:8px; background:var(--panel); margin-bottom:14px; overflow:hidden; }
+  .box > .hd { display:flex; justify-content:space-between; padding:8px 14px; color:var(--dim); font-size:11px; letter-spacing:.06em; text-transform:uppercase; border-bottom:1px solid var(--line); }
+  table { width:100%; border-collapse:collapse; }
+  th { text-align:left; color:var(--dim); font-size:11px; letter-spacing:.06em; font-weight:500; padding:8px 14px; border-bottom:1px solid var(--line); }
+  td { vertical-align:top; padding:12px 14px; border-bottom:1px solid var(--line); }
+  tr:last-child td { border-bottom:0; }
+  .asset { font-weight:600; font-size:14px; } .sub { color:var(--dim); font-size:12px; }
+  .dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:5px; }
+  .chip { display:inline-block; margin:0 4px 5px 0; padding:2px 9px; border-radius:11px; border:1px solid; font-size:12px; text-decoration:none; }
+  .legend span { margin-right:12px; }
+  .ev td { padding:12px 14px; }
+  .date { font-family:ui-monospace, Menlo, monospace; font-weight:600; font-size:14px; white-space:nowrap; }
+  .tag { display:inline-block; border:1px solid #555; border-radius:4px; padding:1px 6px; font-size:11px; margin-bottom:4px; }
+  .muted { color:var(--dim); font-style:italic; font-size:12px; }
+  a { color:inherit; }
+  #err { color:#f87171; }
+  textarea { width:100%; height:180px; font-family:ui-monospace, Menlo, monospace; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Clinical Pipeline Tracker</h1>
+  <div class="tabs">
+    <button data-tab="pipeline" class="on">Pipeline</button>
+    <button data-tab="catalysts">Catalysts</button>
+    <button data-tab="watchlist">Watchlist</button>
+  </div>
+  <div class="spacer"></div>
+  <select id="co"></select>
+  <input id="q" placeholder="Filter asset / condition">
+  <button class="btn" id="refresh">Refresh</button>
+  <span class="sub" id="ts"></span>
+</header>
+<main>
+  <div id="err"></div>
+  <section id="pipeline"></section>
+  <section id="catalysts" hidden></section>
+  <section id="watchlist" hidden>
+    <p class="sub">One company per line: <code>TICKER | Display name | lead sponsor query</code>. The query is matched against ClinicalTrials.gov's lead sponsor field (use OR for several names). Saved in this browser.</p>
+    <textarea id="wl"></textarea>
+    <p><button class="btn" id="save">Save &amp; reload</button></p>
+  </section>
+</main>
+<script>
+const API = 'https://clinicaltrials.gov/api/v2/studies';
+const ACTIVE = 'RECRUITING,NOT_YET_RECRUITING,ACTIVE_NOT_RECRUITING,ENROLLING_BY_INVITATION';
+const FIELDS = 'NCTId,BriefTitle,OverallStatus,Phase,Condition,InterventionName,InterventionType,PrimaryCompletionDate,LastUpdatePostDate,LeadSponsorName';
+const DEFAULT_WL = `JNJ | Johnson & Johnson | Janssen OR Johnson & Johnson
+ROG | Roche | Hoffmann-La Roche OR Genentech
+LLY | Eli Lilly | Eli Lilly
+128940 | Hanmi Pharm | Hanmi
+000100 | Yuhan | Yuhan`;
+
+// ponytail: keyword-based area tagging; misses odd condition names, swap for MeSH tree lookup if it matters
+const AREAS = [
+  ['Oncology', '#ec4899', /cancer|carcinom|tumou?r|neoplas|lymphoma|leukemi|myeloma|sarcoma|melanoma|glioma|glioblastoma|metasta|blastoma|myelodysplas|malignan/i],
+  ['Autoimmune', '#a3e635', /lupus|arthritis|psoria|colitis|crohn|bowel disease|sclerosis|sjogren|spondyl|myasthenia|vasculitis|hidradenitis|polyneuropathy|nephropathy/i],
+  ['Immunology', '#34d399', /dermatitis|asthma|urticaria|allerg|eczema|copd|eosinophil/i],
+  ['Metabolic', '#facc15', /obes|overweight|diabet|steatohepatitis|nash|mash|lipid|cholesterol|hypertension|heart failure|cardio|kidney disease/i],
+  ['Neuroscience', '#a855f7', /alzheimer|parkinson|depress|schizo|migraine|epilep|bipolar|insomnia|dementia|neuro|pain/i],
+  ['Infectious', '#3b82f6', /hiv|hepatitis|covid|influenza|infect|virus|viral|rsv|tubercul|bacteri|vaccin/i],
+  ['Ophthalmology', '#06b6d4', /macular|retin|eye|glaucoma|ocular|uveitis/i],
+  ['Rare / Genetic', '#f97316', /hemophilia|sickle|duchenne|spinal muscular|fabry|gaucher|amyloid|thalass|rare/i],
+];
+const OTHER = ['Other', '#9ca3af'];
+const areaOf = conds => { for (const a of AREAS) if (conds.some(c => a[2].test(c))) return a; return OTHER; };
+const NOT_ASSET = /placebo|standard of care|best supportive|vehicle|saline|sham|physician'?s choice|investigator'?s choice/i;
+const PH = { EARLY_PHASE1: 1, PHASE1: 1, PHASE2: 2, PHASE3: 3, PHASE4: 4 };
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const today = new Date(); today.setHours(0, 0, 0, 0);
+let studies = [];
+
+function watchlist() {
+  return (localStorage.getItem('wl') || DEFAULT_WL).split('\n').map(l => l.split('|').map(s => s.trim()))
+    .filter(p => p.length === 3 && p[2]).map(([ticker, name, query]) => ({ ticker, name, query }));
+}
+
+async function fetchCompany(co) {
+  const out = [];
+  let token = '';
+  do {
+    const p = new URLSearchParams({ 'query.lead': co.query, 'filter.overallStatus': ACTIVE,
+      'query.term': 'AREA[StudyType]INTERVENTIONAL', fields: FIELDS, pageSize: 1000 });
+    if (token) p.set('pageToken', token);
+    const r = await fetch(`${API}?${p}`);
+    if (!r.ok) throw new Error(`${co.ticker}: HTTP ${r.status}`);
+    const j = await r.json();
+    for (const s of j.studies) out.push(flatten(s.protocolSection, co));
+    token = j.nextPageToken;
+  } while (token);
+  return out;
+}
+
+// "2027-01" (month only) -> last day of that month
+function parseDate(d) {
+  if (!d) return null;
+  const [y, m, day] = d.split('-').map(Number);
+  return day ? new Date(y, m - 1, day) : new Date(y, m || 12, 0);
+}
+
+function flatten(p, co) {
+  const st = p.statusModule, pcd = st.primaryCompletionDateStruct || {};
+  const phases = (p.designModule?.phases || []).filter(x => PH[x]);
+  return {
+    co, nct: p.identificationModule.nctId, title: p.identificationModule.briefTitle, status: st.overallStatus,
+    phases, phase: Math.max(0, ...phases.map(x => PH[x])),
+    conds: p.conditionsModule?.conditions || [],
+    assets: [...new Set((p.armsInterventionsModule?.interventions || [])
+      .filter(i => ['DRUG', 'BIOLOGICAL', 'GENETIC'].includes(i.type) && !NOT_ASSET.test(i.name)).map(i => i.name.trim()))],
+    pcdRaw: pcd.date, pcd: parseDate(pcd.date), pcdType: pcd.type, updated: parseDate(st.lastUpdatePostDateStruct?.date),
+  };
+}
+
+async function load() {
+  $('#err').textContent = ''; $('#ts').textContent = 'Loading…';
+  const wl = watchlist();
+  $('#co').innerHTML = '<option value="">All companies</option>' + wl.map(c => `<option>${esc(c.ticker)}</option>`).join('');
+  const res = await Promise.allSettled(wl.map(fetchCompany));
+  studies = res.flatMap(r => r.status === 'fulfilled' ? r.value : []);
+  $('#err').textContent = res.filter(r => r.status === 'rejected').map(r => r.reason.message).join(' · ');
+  $('#ts').textContent = 'Updated ' + new Date().toLocaleString();
+  render();
+}
+
+function filtered() {
+  const co = $('#co').value, q = $('#q').value.toLowerCase();
+  return studies.filter(s => (!co || s.co.ticker === co) &&
+    (!q || [s.title, ...s.assets, ...s.conds].join(' ').toLowerCase().includes(q)));
+}
+
+const ctLink = nct => `https://clinicaltrials.gov/study/${nct}`;
+const phaseLabel = s => s.phases.map(x => x.replace('EARLY_', 'Early ').replace('PHASE', 'Phase ')).join(' / ') || 'N/A';
+
+function renderPipeline() {
+  const list = filtered(), byAsset = new Map();
+  for (const s of list) for (const a of s.assets) {
+    const key = s.co.ticker + '|' + a.toLowerCase();
+    if (!byAsset.has(key)) byAsset.set(key, { name: a, co: s.co, studies: [] });
+    byAsset.get(key).studies.push(s);
+  }
+  // ponytail: every drug arm counts as an asset, so active comparators (e.g. docetaxel) show up too; ranked by program count
+  const assets = [...byAsset.values()].sort((a, b) => b.studies.length - a.studies.length || Math.max(...b.studies.map(s => s.phase)) - Math.max(...a.studies.map(s => s.phase)));
+  const cnt = n => list.filter(s => s.phase === n).length;
+  const cols = [1, 2, 3, 4];
+  $('#pipeline').innerHTML = `
+    <div class="stats"><b>${assets.length}</b> assets &nbsp; <b>${list.length}</b> active studies &nbsp; Ph1 <b>${cnt(1)}</b> &nbsp; Ph2 <b>${cnt(2)}</b> &nbsp; Ph3 <b>${cnt(3)}</b> &nbsp; Ph4 <b>${cnt(4)}</b></div>
+    <div class="box">
+      <div class="hd legend">${[...AREAS, OTHER].map(a => `<span><i class="dot" style="background:${a[1]}"></i>${a[0]}</span>`).join('')}</div>
+      <table><tr><th style="width:20%">ASSET</th>${cols.map(c => `<th>PHASE ${c}</th>`).join('')}</tr>
+      ${assets.map(a => {
+        const area = areaOf(a.studies.flatMap(s => s.conds));
+        return `<tr><td><div class="asset">${esc(a.name)}</div><div class="sub"><i class="dot" style="background:${area[1]}"></i>${area[0]} · ${esc(a.co.ticker)}</div></td>
+          ${cols.map(ph => `<td>${chips(a.studies.filter(s => s.phase === ph))}</td>`).join('')}</tr>`;
+      }).join('')}
+      </table>
+    </div>`;
+}
+
+function chips(list) {
+  const byCond = new Map();
+  for (const s of list) { const c = s.conds[0] || 'Unspecified'; if (!byCond.has(c)) byCond.set(c, []); byCond.get(c).push(s); }
+  return [...byCond].map(([c, ss]) => {
+    const col = areaOf([c])[1];
+    return `<a class="chip" href="${ctLink(ss[0].nct)}" target="_blank" title="${esc(ss.map(s => s.nct + ': ' + s.title).join('\n'))}"
+      style="color:${col};border-color:${col}66;background:${col}1a">${esc(c)}${ss.length > 1 ? ` (${ss.length})` : ''}</a>`;
+  }).join('');
+}
+
+function renderCatalysts() {
+  const day = 864e5;
+  const evs = filtered().filter(s => s.pcd && s.pcd >= today).sort((a, b) => a.pcd - b.pcd);
+  const buckets = [['Next 30 days', 0, 30], ['31–180 days', 31, 180], ['180+ days', 181, Infinity]];
+  const fmt = d => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  $('#catalysts').innerHTML = `<div class="stats"><b>${evs.length}</b> upcoming primary completions across active studies</div>` +
+    buckets.map(([label, lo, hi]) => {
+      const rows = evs.filter(s => { const d = Math.round((s.pcd - today) / day); return d >= lo && d <= hi; });
+      return `<div class="box"><div class="hd"><span>${label}</span><span>${rows.length}</span></div><table>
+        ${rows.map(s => {
+          const d = Math.round((s.pcd - today) / day);
+          const imp = s.phase >= 3 ? 'HIGH' : s.phase === 2 ? 'MEDIUM' : 'LOW';
+          return `<tr class="ev">
+            <td style="width:150px"><div class="date">${fmt(s.pcd)}</div><div class="sub">${d === 0 ? 'TODAY' : d === 1 ? 'TOMORROW' : 'IN ' + d + 'D'}</div><div style="font-weight:600;margin-top:4px">${esc(s.co.ticker)}</div><div class="sub">${esc(s.co.name)}</div></td>
+            <td style="width:90px"><span class="tag">PRIMARY COMPL.</span><br><span class="tag" style="color:var(--text)">${imp}</span></td>
+            <td><div class="asset">${esc(s.assets[0] || s.title)}</div><div class="sub">${phaseLabel(s)} · ${esc(s.conds.join('; '))}</div>
+              <div class="muted">${s.nct}: ${esc(s.title)} · primary completion ${esc(s.pcdRaw)} (${(s.pcdType || '').toLowerCase()}); ${esc(s.status)}</div></td>
+            <td style="width:150px;text-align:right"><a href="${ctLink(s.nct)}" target="_blank">ClinicalTrials.gov ↗</a><div class="sub">registry updated ${s.updated ? fmt(s.updated) : '—'}</div></td>
+          </tr>`;
+        }).join('') || '<tr><td class="sub">None</td></tr>'}</table></div>`;
+    }).join('');
+}
+
+function render() { renderPipeline(); renderCatalysts(); }
+
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
+  for (const id of ['pipeline', 'catalysts', 'watchlist']) $('#' + id).hidden = id !== b.dataset.tab;
+});
+$('#co').onchange = $('#q').oninput = render;
+$('#refresh').onclick = load;
+$('#wl').value = localStorage.getItem('wl') || DEFAULT_WL;
+$('#save').onclick = () => { localStorage.setItem('wl', $('#wl').value); load(); };
+load();
+</script>
+</body>
+</html>
