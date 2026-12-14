@@ -56,16 +56,30 @@
   <section id="watchlist" hidden>
     <p class="sub">One company per line: <code>TICKER | Display name | lead sponsor query</code>. The query is matched against ClinicalTrials.gov's lead sponsor field (use OR for several names). Saved in this browser.</p>
     <textarea id="wl"></textarea>
-    <p><button class="btn" id="save">Save &amp; reload</button></p>
+    <p><button class="btn" id="save">Save &amp; reload</button> <button class="btn" id="reset">Reset to default</button></p>
   </section>
 </main>
 <script>
 const API = 'https://clinicaltrials.gov/api/v2/studies';
 const ACTIVE = 'RECRUITING,NOT_YET_RECRUITING,ACTIVE_NOT_RECRUITING,ENROLLING_BY_INVITATION';
 const FIELDS = 'NCTId,BriefTitle,OverallStatus,Phase,Condition,InterventionName,InterventionType,PrimaryCompletionDate,LastUpdatePostDate,LeadSponsorName';
-const DEFAULT_WL = `JNJ | Johnson & Johnson | Janssen OR Johnson & Johnson
+const DEFAULT_WL = `LLY | Eli Lilly | Eli Lilly
+JNJ | Johnson & Johnson | Janssen OR Johnson & Johnson
+ABBV | AbbVie | AbbVie
 ROG | Roche | Hoffmann-La Roche OR Genentech
-LLY | Eli Lilly | Eli Lilly
+AZN | AstraZeneca | AstraZeneca
+NOVN | Novartis | Novartis
+AMGN | Amgen | Amgen
+GILD | Gilead | Gilead
+NOVO | Novo Nordisk | Novo Nordisk
+PFE | Pfizer | Pfizer
+BMY | Bristol Myers Squibb | Bristol-Myers Squibb OR Celgene
+VRTX | Vertex | Vertex Pharmaceuticals
+GSK | GSK | GlaxoSmithKline OR ViiV
+SAN | Sanofi | Sanofi OR Genzyme
+REGN | Regeneron | Regeneron
+TAK | Takeda | Takeda
+UCB | UCB | UCB
 128940 | Hanmi Pharm | Hanmi
 000100 | Yuhan | Yuhan`;
 
@@ -218,6 +232,7 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
 $('#co').onchange = $('#q').oninput = render;
 $('#refresh').onclick = load;
 $('#wl').value = localStorage.getItem('wl') || DEFAULT_WL;
+$('#reset').onclick = () => { localStorage.removeItem('wl'); $('#wl').value = DEFAULT_WL; load(); };
 $('#save').onclick = () => { localStorage.setItem('wl', $('#wl').value); load(); };
 load();
 </script>
